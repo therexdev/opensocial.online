@@ -117,3 +117,6 @@
 .chat-conversation-menu{border:0;background:none;padding:0;margin:0}
 .chat-workspace .chat-room-header .chat-room-actions .chat-conversation-menu>summary.chat-icon{border:0;background:transparent;width:44px;min-width:44px;height:44px;min-height:44px;padding:0;margin:0;box-sizing:border-box}
 .chat-conversation-menu>summary::before,.chat-conversation-menu>summary::after{display:none;content:none}
+
+.chat-pr-preview .chat-pr-lookup{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:0 8px 7px}
+.chat-pr-preview .chat-pr-lookup button{min-height:30px;padding:3px 6px;font-size:12px}

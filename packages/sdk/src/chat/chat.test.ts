@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { Signer } from "koilib";
-import { newChatGroup, newChatChannel, chatRule, channelCan, chatCan, canChangeChatGroup, chatId, chatDigest, chatDeliveryEpoch, type ChatRecipients, type ChatWireEvent } from "./model.js";
+import { newChatGroup, newChatChannel, chatRule, channelCan, chatCan, canChangeChatGroup, chatId, chatDigest, chatDeliveryEpoch, type ChatPlainEvent, type ChatRecipients, type ChatWireEvent } from "./model.js";
 import { createChatCrypto, encryptChatEvent, decryptChatEvent, encryptChatFile, decryptChatFile } from "./crypto.js";
 import { encodeChatCommand, decodeChatCommand, signChatCommand, chatCommandDigest, chatLedgerState, verifyPreparedChatCommand, verifyChatRecipients, chatAudienceKey } from "./ledger.js";
 import { fromBase64url, toBase64url } from "../encoding.js";
@@ -53,6 +53,25 @@ describe("encrypted relay messages", () => {
     const bytes=new TextEncoder().encode("private image"), encrypted=encryptChatFile(bytes,"test.png","image/png");
     expect(decryptChatFile(encrypted.ciphertext,encrypted.attachment)).toEqual(bytes);
     encrypted.ciphertext[0]=encrypted.ciphertext[0]!^1; expect(()=>decryptChatFile(encrypted.ciphertext,encrypted.attachment)).toThrow("changed");
+  });
+  it("sends the PR snapshot only as encrypted chat content", async () => {
+    const alice = await createChatCrypto(chain, a, "A"), bob = await createChatCrypto(chain, b, "B");
+    const group = newChatGroup(a.getAddress(), "Test", [b.getAddress()]), channel = group.channels[0]!;
+    const devices = [alice.device, bob.device];
+    const recipients = { group, channel, devices, epoch: chatDeliveryEpoch(group, channel.id, devices), unavailable: [] };
+    const url = "https://github.com/example/build/pull/18";
+    const body: ChatPlainEvent = { content: { text: `See ${url}`, linkPreview: {
+      url, title: "Saved pull request title", siteName: "GitHub", description: "",
+      githubPr: { state: "merged", author: "example", additions: 3 },
+    } } };
+    const wire = await encryptChatEvent(alice, chain, a, recipients, {
+      id: chatId(), group: group.id, channel: channel.id, sender: a.getAddress(),
+      device: alice.device.id, action: "message", createdAt: Date.now(),
+    }, body, async () => bob.prekeys[0]!);
+    expect(wire).not.toHaveProperty("linkPreview");
+    expect(JSON.stringify(wire)).not.toContain(url);
+    expect(JSON.stringify(wire)).not.toContain("Saved pull request title");
+    await expect(decryptChatEvent(bob, chain, wire)).resolves.toEqual(body);
   });
   it("refuses hidden changes in prepared administration and altered recipient permissions",async()=>{
     const g=newChatGroup(a.getAddress(),"Builders",[b.getAddress()]);g.revision=3;

@@ -135,7 +135,7 @@ export class ChatService {
       if(found){Object.assign(found,{sequence:e.sequence??0,state:"sent",error:undefined});}
       else room.messages.push({...body.content,id:e.id,sender:e.sender,device:e.device,createdAt:e.createdAt,sequence:e.sequence??0,reactions:{},state:"sent"});
     }else if(e.action==="edit"&&target&&body.content&&e.sender===target.sender&&!target.deleted){Object.assign(target,body.content,{edited:true});}
-    else if(e.action==="delete"&&target){target.deleted=true;target.text="";target.attachments=[];target.reactions={};}
+    else if(e.action==="delete"&&target){target.deleted=true;target.text="";target.linkPreview=null;target.attachments=[];target.reactions={};}
     else if(e.action==="reaction"&&target&&!target.deleted&&typeof body.reaction==="string"&&body.reaction.length<=32){
       const members=(target.reactions[body.reaction]??[]).filter(a=>a!==e.sender);if(body.active)members.push(e.sender);if(members.length)target.reactions[body.reaction]=members;else delete target.reactions[body.reaction];
     }else if(e.action==="pin"){room.pin=body.active?e.target:room.pin===e.target?undefined:room.pin;}

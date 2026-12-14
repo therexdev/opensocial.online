@@ -1,4 +1,5 @@
-import {useLinkPreview,LinkPreview,StoredLinkPreview} from "../links/LinkPreview";
+import {LinkPreview} from "../links/LinkPreview";
+import {ChatPullRequestCard,StoredChatLinkPreview,useChatLinkPreview} from "./ChatLinkPreview";
 import {useEffect,useRef,useState} from "react";
 import {Link,useNavigate,useSearchParams} from "react-router-dom";
 import {channelCan,chatCan,type ChatAttachment,type ChatChannel,type ChatGroup,type ChatMessage} from "@osp/sdk";
@@ -86,7 +87,7 @@ export function MessageBubble({message:m,group,channel,people,service,onReply,on
     {!m.deleted&&m.replyTo&&<button className="chat-reply-quote" onClick={()=>document.getElementById(`chat-message-${m.replyTo}`)?.scrollIntoView({behavior:"smooth",block:"center"})}><strong>{m.replyAuthor?people.name(m.replyAuthor):"Reply"}</strong><span>{m.replyPreview||"Attachment"}</span></button>}
     {!m.deleted&&m.attachments?.map(a=><Attachment key={a.id} attachment={a} service={service}/>)}
     <div className="chat-message-text">{m.deleted?"Message removed":<MessageText text={m.text}/>}<span className="chat-message-meta">{pinned&&<span title="Pinned"><Icon name="layers" size={11}/></span>}{m.edited&&<span>edited</span>}<time dateTime={new Date(m.createdAt).toISOString()}>{time(m.createdAt)}</time>{mine&&<span aria-label={m.state==="sent"?"Sent":m.state==="failed"?"Not sent":"Sending"} title={m.state==="sent"?"Saved and available to recipients":m.error??"Queued on this device"}><Icon name={m.state==="sent"?"check":m.state==="failed"?"info":"clock"} size={13}/></span>}</span></div>
-    {!m.deleted&&<StoredLinkPreview raw={m.linkPreview} text={m.text} hasMedia={!!m.attachments?.length}/>}
+    {!m.deleted&&<StoredChatLinkPreview raw={m.linkPreview} text={m.text} hasMedia={!!m.attachments?.length}/>}
     {!m.deleted&&Object.keys(m.reactions).length>0&&<div className="chat-reactions">{Object.entries(m.reactions).map(([emoji,accounts])=><button key={emoji} className={accounts.includes(me)?"selected":""} disabled={!canReact} title={accounts.map(people.name).join(", ")} onClick={()=>void action("reaction",{reaction:emoji,active:!accounts.includes(me)})}>{emoji}<span>{accounts.length}</span></button>)}</div>}
     </div>{!m.deleted&&actions.length>0&&<button className="chat-bubble-menu" aria-label={`Actions for message from ${people.name(m.sender)}`} aria-haspopup="menu" aria-expanded={menuOpen} onClick={e=>menu.current?.open(e.currentTarget)}><Icon name="more" size={18}/></button>}
     {m.state==="failed"&&<button className="chat-send-status" onClick={()=>void service.retry(m.id)}>Not sent · retry</button>}{sharing&&<p role="status" className="chat-muted">Preparing post…</p>}{error&&<p role="alert" className="chat-error">{error}</p>}</div>
@@ -97,22 +98,50 @@ export function MessageBubble({message:m,group,channel,people,service,onReply,on
 export const sameMessageRun=(a:ChatMessage|undefined,b:ChatMessage|undefined)=>!!a&&!!b&&!a.deleted&&!b.deleted&&a.sender===b.sender&&b.createdAt>=a.createdAt&&b.createdAt-a.createdAt<300000&&date(a.createdAt)===date(b.createdAt);
 
 function Composer({service,group,channel,reply,edit,clear,people,onSent}:{onSent:(id:string,origin?:SendOrigin)=>void;service:ChatService;group:ChatGroup;channel:ChatChannel;reply?:ChatMessage;edit?:ChatMessage;clear:()=>void;people:People}){
-  const [text,setText]=useState(""),[attachments,setAttachments]=useState<ChatAttachment[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[recording,setRecording]=useState(false),[emoji,setEmoji]=useState(false),input=useRef<HTMLTextAreaElement>(null),files=useRef<HTMLInputElement>(null),recorder=useRef<MediaRecorder|undefined>(undefined),[loaded,setLoaded]=useState(false),draft=useRef<{text:string;attachments:ChatAttachment[];linkPreview?:ChatMessage["linkPreview"]}>({text:"",attachments:[]});
-  const link=useLinkPreview(text,attachments.length>0,edit?.linkPreview);
-  const dirty=useRef(false),wasEditing=useRef(false),sending=useRef(false);
+  const [text,setTextValue]=useState(""),[attachments,setAttachments]=useState<ChatAttachment[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[recording,setRecording]=useState(false),[emoji,setEmoji]=useState(false),input=useRef<HTMLTextAreaElement>(null),files=useRef<HTMLInputElement>(null),recorder=useRef<MediaRecorder|undefined>(undefined),[loaded,setLoaded]=useState(false),draft=useRef<{text:string;attachments:ChatAttachment[];linkPreview?:ChatMessage["linkPreview"]}>({text:"",attachments:[]});
+  const link=useChatLinkPreview(text,attachments.length>0||busy);
+  const dirty=useRef(false),wasEditing=useRef(false),sending=useRef(false),liveText=useRef(""),editView=useRef(edit),draftPending=useRef(false),draftReadable=useRef(false);
+  const setText=(value:string)=>{liveText.current=value;setTextValue(value);};
+  const restoreDraft=(saved:typeof draft.current)=>{setText(saved.text);setAttachments(saved.attachments);link.restore(saved.linkPreview,saved.text);};
+  const changeText=(value:string)=>{if(!edit)dirty.current=true;link.onTextChange(value);setText(value);};
+  editView.current=edit;
   const [uploads,setUploads]=useState<UploadPreview[]>([]),sources=useRef(new Map<string,File>()),uploading=useRef(false),mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;sources.current.clear();};},[]);
   useEffect(()=>{const retained=new Set(attachments.map(attachment=>attachment.id));for(const id of sources.current.keys())if(!retained.has(id))sources.current.delete(id);},[attachments]);
-  useEffect(()=>{let alive=true;void service.loadDraft(group.id,channel.id).then(saved=>{if(alive&&saved&&!dirty.current){setText(saved.text);setAttachments(saved.attachments);link.restore(saved.linkPreview,saved.text);}}).catch(()=>{}).finally(()=>{if(alive)setLoaded(true);});return()=>{alive=false;if(draft.current.text||draft.current.attachments.length)void service.saveDraft(group.id,channel.id,draft.current).catch(()=>{});};},[service,group.id,channel.id]);
-  useEffect(()=>{if(!loaded||edit)return;draft.current={text,attachments,linkPreview:link.stored};const timer=setTimeout(()=>void service.saveDraft(group.id,channel.id,draft.current).catch(()=>{}),300);return()=>clearTimeout(timer);},[text,attachments,link.stored,loaded,edit,service,group.id,channel.id]);
-  useEffect(()=>{if(edit){setText(edit.text);setAttachments(edit.attachments??[]);link.restore(edit.linkPreview,edit.text);input.current?.focus();}else if(wasEditing.current){setText("");setAttachments([]);}wasEditing.current=!!edit;},[edit?.id]);
+  const persistDraft=()=>{
+    if(!draftPending.current)return;
+    draftPending.current=false;
+    void service.saveDraft(group.id,channel.id,draft.current).catch(()=>{draftPending.current=true;});
+  };
+  useEffect(()=>{
+    let alive=true;
+    void service.loadDraft(group.id,channel.id).then(saved=>{
+      if(!alive)return;
+      draftReadable.current=true;
+      if(saved&&!dirty.current){draft.current=saved;if(!editView.current)restoreDraft(saved);}
+    }).catch(()=>{}).finally(()=>{if(alive)setLoaded(true);});
+    return()=>{alive=false;persistDraft();};
+  },[service,group.id,channel.id]);
+  useEffect(()=>{
+    if(edit||wasEditing.current||(!draftReadable.current&&!dirty.current))return;
+    const previous=draft.current;
+    const sameAttachments=previous.attachments===attachments||(!previous.attachments.length&&!attachments.length);
+    if(previous.text!==text||!sameAttachments||previous.linkPreview!==link.stored){
+      draft.current={text,attachments,linkPreview:link.stored};
+      draftPending.current=true;
+    }
+    if(!loaded||!draftPending.current)return;
+    const timer=setTimeout(persistDraft,300);
+    return()=>clearTimeout(timer);
+  },[text,attachments,link.stored,loaded,edit,service,group.id,channel.id]);
+  useEffect(()=>{if(edit){restoreDraft({text:edit.text,attachments:edit.attachments??[],linkPreview:edit.linkPreview});input.current?.focus();}else if(wasEditing.current){restoreDraft(draft.current);}wasEditing.current=!!edit;},[edit?.id]);
   useEffect(()=>{if(reply)input.current?.focus();},[reply?.id]);
   useEffect(()=>{const el=input.current;if(el){el.style.height="auto";el.style.height=`${Math.min(el.scrollHeight,140)}px`;}},[text]);
   useEffect(()=>()=>{if(recorder.current?.state==="recording"){recorder.current.onstop=null;recorder.current.stop();recorder.current.stream.getTracks().forEach(t=>t.stop());}},[]);
   const canSend=channelCan(group,channel,service.me.account,"send"),canUpload=channelCan(group,channel,service.me.account,"upload");
   async function upload(list:File[]){
     if(!list.length||uploading.current)return;
-    uploading.current=true;dirty.current=true;setBusy(true);setError("");
+    uploading.current=true;if(!edit)dirty.current=true;setBusy(true);setError("");
     try{
       if(list.length+attachments.length>8)throw Error("Attach up to 8 files at a time.");
       const previews=list.map((file,index)=>({id:`upload-${index}`,file}));setUploads(previews);
@@ -129,19 +158,24 @@ function Composer({service,group,channel,reply,edit,clear,people,onSent}:{onSent
     if((!text.trim()&&!attachments.length)||busy||sending.current||link.loading)return;
     sending.current=true;setError("");const sentText=text,sentAttachments=attachments,origin=captureSendOrigin(input.current);
     try{const id=await service.send(group.id,channel.id,{content:{text:text.trim(),attachments,linkPreview:link.preview??null,...(reply?{replyTo:reply.id,replyPreview:reply.text.slice(0,180)||"Attachment",replyAuthor:reply.sender}:edit?{replyTo:edit.replyTo,replyPreview:edit.replyPreview,replyAuthor:edit.replyAuthor}:{})}},edit?"edit":"message",edit?.id);
-      setText(current=>current===sentText?"":current);setAttachments(current=>current===sentAttachments?[]:current);clear();
-      if(!edit)onSent(id,origin);
-    }catch(e){setError((e as Error).message);}finally{sending.current=false;}
+      if(!mounted.current||editView.current?.id!==edit?.id)return;
+      if(!edit){
+        if(liveText.current===sentText){setText("");link.restore(undefined,"");}
+        setAttachments(current=>current===sentAttachments?[]:current);
+        onSent(id,origin);
+      }
+      clear();
+    }catch(e){if(mounted.current)setError((e as Error).message);}finally{sending.current=false;}
   }
   async function voice(){if(recording){recorder.current?.stop();setRecording(false);return;}try{if(!window.MediaRecorder)throw Error("Voice recording is unavailable in this browser. You can attach an audio file.");const stream=await navigator.mediaDevices.getUserMedia({audio:true}),r=new MediaRecorder(stream),chunks:BlobPart[]=[];recorder.current=r;r.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};r.onstop=()=>{stream.getTracks().forEach(t=>t.stop());setRecording(false);const mime=r.mimeType||"audio/webm";void upload([new File(chunks,`Voice message.${mime.includes("mp4")?"m4a":"webm"}`,{type:mime})]);};r.start();setRecording(true);}catch(e){setError((e as Error).message);}}
   if(!canSend)return <div className="chat-read-only"><Icon name="lock" size={16}/>You can read this channel. Sending is limited by its permissions.</div>;
-  return <div className="chat-composer-area">{(reply||edit)&&<div className="chat-reply-preview"><Icon name={edit?"edit":"back"} size={18}/><div><strong>{edit?"Editing message":`Reply to ${people.name(reply!.sender)}`}</strong><span>{(edit??reply)!.text||"Attachment"}</span></div><ChatIcon name="close" label="Cancel reply or edit" onClick={()=>{if(edit){setText("");setAttachments([]);}clear();}}/></div>}
+  return <div className="chat-composer-area">{(reply||edit)&&<div className="chat-reply-preview"><Icon name={edit?"edit":"back"} size={18}/><div><strong>{edit?"Editing message":`Reply to ${people.name(reply!.sender)}`}</strong><span>{(edit??reply)!.text||"Attachment"}</span></div><ChatIcon name="close" label="Cancel reply or edit" onClick={clear}/></div>}
     {link.loading&&<div className="link-preview-loading" role="status">Loading link preview…<button type="button" className="icon-button" aria-label="Remove link preview" onClick={link.dismiss}><Icon name="close" size={16}/></button></div>}
-    {link.preview&&<LinkPreview value={link.preview} onClose={link.dismiss}/>}
-    <ChatAttachmentTray attachments={attachments} uploads={uploads} sources={sources.current} service={service} onRemove={id=>{dirty.current=true;sources.current.delete(id);setAttachments(current=>current.filter(attachment=>attachment.id!==id));}}/>
-    {emoji&&<div className="chat-composer-emojis">{["😀","❤️","👍","😂","🔥","🎉","👀","🙏","🚀","💚","😊","🙌"].map(value=><button key={value} onClick={()=>{setText(t=>t+value);setEmoji(false);input.current?.focus();}}>{value}</button>)}</div>}
+    {link.card?<ChatPullRequestCard {...link.card}/>:link.preview&&<LinkPreview value={link.preview} onClose={link.dismiss}/>}
+    <ChatAttachmentTray attachments={attachments} uploads={uploads} sources={sources.current} service={service} onRemove={id=>{if(!edit)dirty.current=true;sources.current.delete(id);setAttachments(current=>current.filter(attachment=>attachment.id!==id));}}/>
+    {emoji&&<div className="chat-composer-emojis">{["😀","❤️","👍","😂","🔥","🎉","👀","🙏","🚀","💚","😊","🙌"].map(value=><button key={value} onClick={()=>{changeText(liveText.current+value);setEmoji(false);input.current?.focus();}}>{value}</button>)}</div>}
     <form className="chat-composer" onSubmit={e=>{e.preventDefault();void send();}}><input ref={files} type="file" multiple hidden onChange={e=>{void upload([...e.target.files??[]]);e.target.value="";}}/>{canUpload&&<ChatIcon name="plus" label="Attach photos, videos or files" disabled={busy||!!edit} onClick={()=>files.current?.click()}/>}
-    <textarea ref={input} aria-label="Message" placeholder={recording?"Recording voice message…":"Message…"} value={text} rows={1} maxLength={16000} onChange={e=>{dirty.current=true;setText(e.target.value);void service.typing(group.id,channel.id);e.target.style.height="auto";e.target.style.height=`${Math.min(e.target.scrollHeight,140)}px`;}} onPaste={e=>{const pasted=[...e.clipboardData.files];if(pasted.length&&canUpload){dirty.current=true;e.preventDefault();void upload(pasted);}}} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing&&!window.matchMedia("(max-width:760px)").matches){e.preventDefault();void send();}}}/>
+    <textarea ref={input} aria-label="Message" placeholder={recording?"Recording voice message…":"Message…"} value={text} rows={1} maxLength={16000} onChange={e=>{changeText(e.target.value);void service.typing(group.id,channel.id);e.target.style.height="auto";e.target.style.height=`${Math.min(e.target.scrollHeight,140)}px`;}} onPaste={e=>{const pasted=[...e.clipboardData.files];if(pasted.length&&canUpload){e.preventDefault();void upload(pasted);}}} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing&&!window.matchMedia("(max-width:760px)").matches){e.preventDefault();void send();}}}/>
     <button type="button" className="chat-icon chat-smile" aria-label="Choose emoji" onClick={()=>setEmoji(!emoji)}>☺</button>{canUpload&&!text&&!attachments.length&&!edit?<ChatIcon name={recording?"stop":"mic"} label={recording?"Stop recording":"Record voice message"} disabled={busy} onClick={()=>void voice()}/>:null}<button type="submit" onPointerDown={e=>keepComposerFocus(e,input.current)} className="chat-send" aria-label={edit?"Save edit":"Send message"} disabled={link.loading||busy||recording||!text.trim()&&!attachments.length}><Icon name={busy?"clock":edit?"check":"sendUp"}/></button></form>
     {busy&&<p className="chat-muted chat-composer-note">Encrypting and uploading your attachment…</p>}{recording&&<p className="chat-composer-note">● Recording · tap stop to attach</p>}{error&&<p className="chat-error" role="alert">{error}</p>}
   </div>;

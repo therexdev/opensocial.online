@@ -22,7 +22,7 @@ export interface ChatGroup {
   closed?: boolean; kind: "group" | "direct"; avatar?: ChatAttachment; picture?:string;
 }
 export interface ChatAttachment { id: string; name: string; mime: string; size: number; key: string; nonce: string; digest: string; width?: number; height?: number }
-export interface ChatContent { linkPreview?: {url:string;title:string;description:string;siteName:string;image?:string} | null; text: string; attachments?: ChatAttachment[]; replyTo?: string; replyPreview?: string; replyAuthor?: string }
+export interface ChatContent { linkPreview?: {url:string;title:string;description:string;siteName:string;image?:string;githubPr?:{state:"open"|"closed"|"merged";author?:string;additions?:number;deletions?:number;changedFiles?:number}} | null; text: string; attachments?: ChatAttachment[]; replyTo?: string; replyPreview?: string; replyAuthor?: string }
 export type ChatAction = "message" | "edit" | "delete" | "reaction" | "pin";
 export interface ChatPlainEvent { content?: ChatContent; reaction?: string; active?: boolean }
 export interface ChatDevice {

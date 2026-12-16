@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act } from "react";
+import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { AUDIENCE, encryptContent, newEpochKey, toBase64url } from "@osp/sdk";
 import type { DraftRecord } from "../../vault/store";
@@ -327,4 +327,76 @@ it.each([AUDIENCE.EVERYONE, AUDIENCE.FRIENDS])("saves a visibility change from a
   await click("Save changes");
   expect(transport.start.mock.calls[0]![0].draft).toMatchObject({ audience: next, edit: { postId: edit.postId, previousVersion: edit.previousVersion, versionNumber: 2 } });
   expect(container.querySelector("dialog")).toBeNull();
+});
+
+describe("link previews in the composer", () => {
+  const pr = "https://github.com/example/repo/pull/42";
+  const saved = { url: "https://example.com/article", title: "A title", description: "Some information", siteName: "Example" };
+  const savedText = "Read https://example.com/article now";
+  const baseDraft = (over: Partial<DraftRecord>) => ({ id: "preview", attemptId: "00".repeat(16), account: "saved-test-account", state: "draft", text: "", audience: AUDIENCE.EVERYONE, mediaUrls: [], createdAt: Date.now(), updatedAt: Date.now(), ...over }) as DraftRecord;
+  const mount = async (element: ReactElement) => {
+    container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container);
+    transport.start.mockImplementation(async (r: PublishRequest) => r.draft);
+    await act(async () => root.render(<MemoryRouter>{element}</MemoryRouter>));
+  };
+  const sent = () => transport.start.mock.calls[0]![0].draft as DraftRecord;
+
+  it("suppresses previews for polls, saves none, and resumes when the poll is switched off", async () => {
+    const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
+    const poll = { question: pr, options: ["First", "Second"], closes_at: String(Date.now() + 3600000) };
+    await mount(<ComposerForm draft={baseDraft({ text: pr, poll })}/>);
+    expect(container.querySelector(".social-link-preview, .github-pr-load, .link-preview-loading")).toBeNull();
+    await click("Post");
+    expect(sent().poll).toEqual(poll);
+    expect(sent().linkPreview).toBeUndefined();
+    expect(fetcher).not.toHaveBeenCalled();
+    transport.start.mockClear();
+    await act(async () => { root.unmount(); });
+    container.remove();
+    await mount(<ComposerForm draft={baseDraft({ text: pr, poll })}/>);
+    await click("Poll");
+    const previewLink = `.social-link-preview a[href='${pr}']`;
+    expect(container.querySelector(previewLink)).not.toBeNull();
+    await click("Poll");
+    expect(container.querySelector(".social-link-preview, .github-pr-load, .link-preview-loading")).toBeNull();
+    // The editor's ordinary link is separate from the suppressed preview card.
+    expect(container.querySelector(`.tiptap a[href='${pr}']`)).not.toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("keeps a saved private preview only while the original link is unchanged, and keeps a saved null", async () => {
+    const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
+    const edit = { postId: toBase64url(new Uint8Array(32).fill(5)), previousVersion: toBase64url(new Uint8Array(32).fill(6)), versionNumber: 2, text: savedText, audience: AUDIENCE.FRIENDS };
+    await mount(<ComposerForm edit={{ ...edit, linkPreview: saved }}/>);
+    expect(container.querySelector("img, .link-preview-loading")).toBeNull();
+    await click("Save changes");
+    expect(sent().linkPreview).toEqual(saved);
+    transport.start.mockClear();
+    await act(async () => { root.unmount(); }); container.remove();
+    await mount(<ComposerForm edit={{ ...edit, linkPreview: null }}/>);
+    await click("Save changes");
+    expect(sent().linkPreview).toBeNull();
+    transport.start.mockClear();
+    await act(async () => { root.unmount(); }); container.remove();
+    await mount(<ComposerForm edit={{ ...edit, linkPreview: saved }}/>);
+    await act(async () => setPostText(richInput(), "Read https://different.example/ now"));
+    await click("Save changes");
+    expect(sent().linkPreview).toBeUndefined();
+    transport.start.mockClear();
+    await act(async () => { root.unmount(); }); container.remove();
+    await mount(<ComposerForm edit={{ ...edit, linkPreview: saved }}/>);
+    await act(async () => setPostText(richInput(), "No link any more"));
+    await click("Save changes");
+    expect(sent().linkPreview).toBeUndefined();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("uses the draft text as the original source when a draft overrides the edit text", async () => {
+    const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
+    const edit = { postId: toBase64url(new Uint8Array(32).fill(5)), previousVersion: toBase64url(new Uint8Array(32).fill(6)), versionNumber: 2, text: "Older text without a link", audience: AUDIENCE.FRIENDS };
+    await mount(<ComposerForm edit={edit} draft={baseDraft({ text: savedText, audience: AUDIENCE.FRIENDS, linkPreview: saved, edit })}/>);
+    await click("Save changes");
+    expect(sent().linkPreview).toEqual(saved);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
 });

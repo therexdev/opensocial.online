@@ -2,3 +2,16 @@
 
 .link-preview-loading{display:flex;gap:8px;align-items:center;padding:6px 12px;font-size:13px;color:var(--muted)}
 .chat-composer-area>.social-link-preview{max-width:420px;margin:0 12px 8px}.chat-composer-area>.social-link-preview>a{display:flex}.chat-composer-area>.social-link-preview img{width:90px;max-height:90px;flex-shrink:0}
+
+.github-pr-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 9px;
+  font-size: 12px;
+}
+.github-pr-state { font-weight: 600; }
+.github-pr-open, .github-pr-additions { color: var(--palette-positive, #267443); }
+.github-pr-closed, .github-pr-deletions { color: var(--palette-danger, #a42635); }
+.github-pr-merged { color: var(--palette-accent, #6842a3); }
+.github-pr-load { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0 12px 8px; font-size: 12px; }
